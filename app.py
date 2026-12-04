@@ -1,8 +1,9 @@
-
 from flask import Flask, render_template, request, jsonify
 from database import init_db, get_connection
 from algorithms.order_management import OrderQueue, OrderItemLinkedList
 from datetime import datetime
+import json
+import re
 
 app = Flask(__name__)
 
@@ -23,6 +24,21 @@ PAYMENT_METHODS = [
     "Credit Card",
     "Debit Card"
 ]
+
+ADDRESS_FIELDS = [
+    "name", "mobile", "house", "street",
+    "area", "city", "state", "pincode"
+]
+
+
+def parse_delivery_address(value):
+    if not value:
+        return None
+
+    try:
+        return json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return None
 
 
 def load_pending_orders():
@@ -48,15 +64,32 @@ def home():
 @app.route("/api/orders", methods=["POST"])
 def place_order():
     data = request.get_json(silent=True) or {}
+
     items_data = data.get("items", [])
     payment_method = data.get("payment_method", "Cash on Delivery")
     payment_success = data.get("payment_success", True)
+    delivery_address = data.get("delivery_address")
 
     if not isinstance(items_data, list) or not items_data:
         return jsonify({"error": "Your cart is empty"}), 400
 
     if payment_method not in PAYMENT_METHODS:
         return jsonify({"error": "Invalid payment method"}), 400
+
+    if not isinstance(delivery_address, dict):
+        return jsonify({"error": "Please provide a delivery address"}), 400
+
+    for field in ADDRESS_FIELDS:
+        if not str(delivery_address.get(field, "")).strip():
+            return jsonify({
+                "error": "Please provide all required delivery address fields"
+            }), 400
+
+    if not re.fullmatch(r"[0-9]{10}", str(delivery_address["mobile"])):
+        return jsonify({"error": "Enter a valid 10-digit mobile number"}), 400
+
+    if not re.fullmatch(r"[0-9]{6}", str(delivery_address["pincode"])):
+        return jsonify({"error": "Enter a valid 6-digit PIN code"}), 400
 
     if payment_method == "Cash on Delivery":
         payment_status = "Pending"
@@ -105,21 +138,29 @@ def place_order():
         order_items = items_list.get_items()
         total = items_list.calculate_total()
 
+        order_number = "FE" + datetime.now().strftime("%Y%m%d%H%M%S%f")
+        order_date = datetime.now().strftime("%d-%m-%Y %I:%M %p")
+        address_json = json.dumps(delivery_address)
+
         cursor = conn.execute(
             """
             INSERT INTO orders
-            (order_number, order_date, total_amount, status,
-             payment_method, payment_status, delivery_status)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            (
+                order_number, order_date, total_amount, status,
+                payment_method, payment_status, delivery_status,
+                delivery_address
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                "FE" + datetime.now().strftime("%Y%m%d%H%M%S%f"),
-                datetime.now().strftime("%d-%m-%Y %I:%M %p"),
+                order_number,
+                order_date,
                 total,
                 "Pending",
                 payment_method,
                 payment_status,
-                "Confirming Your Order"
+                "Confirming Your Order",
+                address_json
             )
         )
 
@@ -146,11 +187,13 @@ def place_order():
         return jsonify({
             "message": "Order placed successfully",
             "order_id": order_id,
+            "order_number": order_number,
             "total_amount": total,
             "status": "Pending",
             "payment_method": payment_method,
             "payment_status": payment_status,
             "delivery_status": "Confirming Your Order",
+            "delivery_address": delivery_address,
             "queue": order_queue.display()
         }), 201
 
@@ -252,6 +295,7 @@ def update_delivery_status(order_id):
             """,
             (new_status, order_status, order_id)
         )
+
         conn.commit()
 
         return jsonify({
@@ -287,6 +331,9 @@ def track_order(order_id):
             "payment_method": order["payment_method"],
             "payment_status": order["payment_status"],
             "delivery_status": order["delivery_status"],
+            "delivery_address": parse_delivery_address(
+                order["delivery_address"]
+            ),
             "stages": [
                 {
                     "name": stage,
@@ -337,6 +384,9 @@ def get_all_orders():
                 "payment_method": order["payment_method"],
                 "payment_status": order["payment_status"],
                 "delivery_status": order["delivery_status"],
+                "delivery_address": parse_delivery_address(
+                    order["delivery_address"]
+                ),
                 "items": [
                     {
                         "name": item["name"],

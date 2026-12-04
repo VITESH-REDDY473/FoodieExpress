@@ -1,4 +1,3 @@
-
 const restaurants = [
     {
         id: 1, name: "South Spice Restaurant",
@@ -67,6 +66,10 @@ let currentRestaurant = null;
 let orders = [];
 let currentOrderId = null;
 
+let deliveryAddress = JSON.parse(
+    localStorage.getItem("foodieDeliveryAddress") || "null"
+);
+
 
 // PAGE NAVIGATION
 
@@ -80,6 +83,7 @@ function showPage(page) {
         restaurants: "restaurantsPage",
         menu: "menuPage",
         orders: "ordersPage",
+        address: "addressPage",
         payment: "paymentPage",
         tracking: "trackingPage"
     };
@@ -93,6 +97,7 @@ function showPage(page) {
     if (page === "home") renderFeatured();
     if (page === "restaurants") renderRestaurants();
     if (page === "orders") renderOrders();
+    if (page === "address") renderSavedAddress();
 
     window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -250,7 +255,7 @@ function changeQuantity(itemId, change) {
 }
 
 
-// MOVE FROM CART TO PAYMENT
+// DELIVERY ADDRESS
 
 function placeOrder() {
     if (cart.length === 0) {
@@ -259,6 +264,117 @@ function placeOrder() {
     }
 
     closeCart();
+    showPage("address");
+}
+
+function renderSavedAddress() {
+    const container = document.getElementById("savedAddressContainer");
+    const continueButton = document.getElementById("continueToPaymentButton");
+
+    if (!container || !continueButton) return;
+
+    if (deliveryAddress) {
+        container.innerHTML = `
+            <div class="saved-address-card">
+                <strong>📍 Saved Delivery Address</strong>
+                <p>${deliveryAddress.name}</p>
+                <p>${deliveryAddress.mobile}</p>
+                <p>${deliveryAddress.house}, ${deliveryAddress.street}</p>
+                <p>${deliveryAddress.area}, ${deliveryAddress.city}</p>
+                <p>${deliveryAddress.state} - ${deliveryAddress.pincode}</p>
+                ${deliveryAddress.landmark ? `<p>Landmark: ${deliveryAddress.landmark}</p>` : ""}
+                <button type="button" class="small-button"
+                    onclick="editDeliveryAddress()">Edit Address</button>
+            </div>
+        `;
+
+        continueButton.disabled = false;
+    } else {
+        container.innerHTML = "";
+        continueButton.disabled = true;
+    }
+}
+
+function saveDeliveryAddress(event) {
+    event.preventDefault();
+
+    const address = {
+        name: document.getElementById("addressName").value.trim(),
+        mobile: document.getElementById("addressMobile").value.trim(),
+        house: document.getElementById("addressHouse").value.trim(),
+        street: document.getElementById("addressStreet").value.trim(),
+        area: document.getElementById("addressArea").value.trim(),
+        city: document.getElementById("addressCity").value.trim(),
+        state: document.getElementById("addressState").value.trim(),
+        pincode: document.getElementById("addressPincode").value.trim(),
+        landmark: document.getElementById("addressLandmark").value.trim()
+    };
+
+    if (Object.values(address).some((value, index) =>
+        index !== 8 && !value
+    )) {
+        alert("Please fill in all required address fields.");
+        return;
+    }
+
+    if (!/^[0-9]{10}$/.test(address.mobile)) {
+        alert("Please enter a valid 10-digit mobile number.");
+        return;
+    }
+
+    if (!/^[0-9]{6}$/.test(address.pincode)) {
+        alert("Please enter a valid 6-digit PIN code.");
+        return;
+    }
+
+    deliveryAddress = address;
+
+    localStorage.setItem(
+        "foodieDeliveryAddress",
+        JSON.stringify(deliveryAddress)
+    );
+
+    renderSavedAddress();
+
+    alert("Delivery address saved successfully!");
+}
+
+function editDeliveryAddress() {
+    if (!deliveryAddress) return;
+
+    const fields = {
+        addressName: deliveryAddress.name,
+        addressMobile: deliveryAddress.mobile,
+        addressHouse: deliveryAddress.house,
+        addressStreet: deliveryAddress.street,
+        addressArea: deliveryAddress.area,
+        addressCity: deliveryAddress.city,
+        addressState: deliveryAddress.state,
+        addressPincode: deliveryAddress.pincode,
+        addressLandmark: deliveryAddress.landmark
+    };
+
+    Object.entries(fields).forEach(([id, value]) => {
+        const input = document.getElementById(id);
+        if (input) input.value = value || "";
+    });
+
+    document.getElementById("addressForm").scrollIntoView({
+        behavior: "smooth"
+    });
+}
+
+function continueToPayment() {
+    if (!deliveryAddress) {
+        alert("Please save your delivery address first.");
+        return;
+    }
+
+    if (cart.length === 0) {
+        alert("Your cart is empty.");
+        showPage("restaurants");
+        return;
+    }
 
     const total = cart.reduce(
         (sum, item) => sum + item.price * item.quantity, 0
@@ -276,6 +392,12 @@ async function confirmPayment() {
     if (cart.length === 0) {
         alert("Your cart is empty.");
         showPage("restaurants");
+        return;
+    }
+
+    if (!deliveryAddress) {
+        alert("Please save your delivery address first.");
+        showPage("address");
         return;
     }
 
@@ -307,7 +429,8 @@ async function confirmPayment() {
                     quantity: item.quantity
                 })),
                 payment_method: paymentMethod,
-                payment_success: true
+                payment_success: true,
+                delivery_address: deliveryAddress
             })
         });
 
@@ -337,6 +460,9 @@ async function confirmPayment() {
                 — ₹${item.price * item.quantity}</p>
             `).join("");
 
+        document.getElementById("trackingAddress").textContent =
+            formatDeliveryAddress(deliveryAddress);
+
         cart = [];
         updateCartCount();
 
@@ -352,6 +478,22 @@ async function confirmPayment() {
         button.disabled = false;
         button.textContent = "Confirm Payment & Place Order";
     }
+}
+
+function formatDeliveryAddress(address) {
+    if (!address) return "Address not available";
+
+    return [
+        address.name,
+        address.mobile,
+        address.house,
+        address.street,
+        address.area,
+        address.city,
+        address.state,
+        address.pincode,
+        address.landmark
+    ].filter(Boolean).join(", ");
 }
 
 
@@ -380,6 +522,13 @@ async function updateTrackingDisplay(orderId) {
 
     document.getElementById("trackingPayment").textContent =
         result.payment_method + " (" + result.payment_status + ")";
+
+    if (result.delivery_address) {
+        document.getElementById("trackingAddress").textContent =
+            typeof result.delivery_address === "string"
+                ? result.delivery_address
+                : formatDeliveryAddress(result.delivery_address);
+    }
 }
 
 async function trackExistingOrder(orderId) {
@@ -414,6 +563,16 @@ async function trackExistingOrder(orderId) {
                     — ₹${item.price * item.quantity}</p>
                 `).join("");
         }
+
+        const savedOrderAddress = result.delivery_address ||
+            (order && order.delivery_address);
+
+        document.getElementById("trackingAddress").textContent =
+            typeof savedOrderAddress === "string"
+                ? savedOrderAddress
+                : savedOrderAddress
+                    ? formatDeliveryAddress(savedOrderAddress)
+                    : "Address not available";
 
         await updateTrackingDisplay(orderId);
         showPage("tracking");

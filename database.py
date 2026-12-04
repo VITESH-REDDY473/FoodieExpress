@@ -1,4 +1,3 @@
-
 import sqlite3
 
 DATABASE_NAME = "foodieexpress.db"
@@ -76,14 +75,16 @@ def init_db():
         )
     """)
 
-    # Add new columns without deleting existing orders
     cursor.execute("PRAGMA table_info(orders)")
-    existing_columns = [column["name"] for column in cursor.fetchall()]
+    existing_columns = [
+        column["name"] for column in cursor.fetchall()
+    ]
 
     new_columns = {
         "payment_method": "TEXT DEFAULT 'Cash on Delivery'",
         "payment_status": "TEXT DEFAULT 'Pending'",
-        "delivery_status": "TEXT DEFAULT 'Confirming Your Order'"
+        "delivery_status": "TEXT DEFAULT 'Confirming Your Order'",
+        "delivery_address": "TEXT"
     }
 
     for column_name, column_type in new_columns.items():
@@ -115,6 +116,7 @@ def init_db():
             "SELECT restaurant_id FROM restaurants WHERE name = ?",
             (restaurant_name,)
         )
+
         restaurant = cursor.fetchone()
         restaurant_id = restaurant["restaurant_id"]
 
